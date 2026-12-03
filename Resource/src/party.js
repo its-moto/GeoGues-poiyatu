@@ -484,7 +484,7 @@ function renderLobby() {
 
     // ロビーのカード
     $('cardMode').textContent = $('modeSelect').selectedOptions[0].textContent;
-    $('cardMap').textContent = MAPS[settings.map].name;
+    $('cardMap').textContent = MAPS[settings.map] ? MAPS[settings.map].name : '?'; // 知らないマップでも止まらないように
     // 「なし (guessされたら開始)」は長いのでカードでは「なし」だけ
     const timeText = settings.time == 0 ? 'なし' : $('timeSelect').selectedOptions[0].textContent;
     $('cardRule').textContent = timeText + ' / HP ' + settings.hp;
@@ -807,6 +807,7 @@ function startRound(msg) {
 
     // カウントダウンの裏でストリートビューを読み込んでおく
     $('loading').style.display = 'flex';
+    msg.location.embedUrl = safeMapsUrl(msg.location.embedUrl, 'embed'); // 変なURLが届いても開かない
     $('streetview').src = msg.location.embedUrl;
     $('guess-button').textContent = 'guess';
     $('guess-button').disabled = false;
@@ -899,7 +900,7 @@ function myTeam() {
 // チームメイトのピン (チームの色の丸 + 名前)
 function addTeammateMarker(layer, guess) {
     L.circleMarker([guess.latlng.lat, guess.latlng.lng], { radius: 7, color: 'white', weight: 2, fillColor: TEAM_COLORS[guess.team], fillOpacity: 1 })
-        .bindTooltip(guess.name, { permanent: true, direction: 'top', offset: [0, -7], className: 'party-tooltip' })
+        .bindTooltip(escapeHtml(guess.name), { permanent: true, direction: 'top', offset: [0, -7], className: 'party-tooltip' })
         .addTo(layer);
 }
 
@@ -929,7 +930,7 @@ function onTeammatePin(msg) {
         return;
     }
     livePins[msg.id] = L.circleMarker([msg.latlng.lat, msg.latlng.lng], { radius: 7, color: 'white', weight: 2, fillColor: TEAM_COLORS[msg.team], fillOpacity: 0.4, opacity: 0.6, dashArray: '3 3' })
-        .bindTooltip(msg.name + ' (考え中)', { permanent: true, direction: 'top', offset: [0, -7], className: 'party-tooltip' })
+        .bindTooltip(escapeHtml(msg.name) + ' (考え中)', { permanent: true, direction: 'top', offset: [0, -7], className: 'party-tooltip' })
         .addTo(teammateLayer);
 }
 
@@ -1163,14 +1164,14 @@ function showRoundResult(msg) {
 
     const answer = L.latLng(msg.answer.lat, msg.answer.lng);
     const answerMarker = L.marker(answer).addTo(resultLayer);
-    answerMarker.on('click', () => window.open(msg.answer.answerUrl, '_blank'));
+    answerMarker.on('click', () => window.open(safeMapsUrl(msg.answer.answerUrl, 'answer'), '_blank'));
     msg.results.forEach(r => {
         if (!r.guess) return;
         const guessLatLng = L.latLng(r.guess.lat, r.guess.lng);
         L.polyline([guessLatLng, answer], { color: TEAM_COLORS[r.team], weight: 2, opacity: 0.8, dashArray: '5 8' }).addTo(resultLayer);
         // 名前と点数 (チーム戦でメンバーそれぞれの点数がわかるように)
         L.circleMarker(guessLatLng, { radius: 8, color: 'white', weight: 2, fillColor: TEAM_COLORS[r.team], fillOpacity: 1 })
-            .bindTooltip(r.name + '  ' + r.point, { permanent: true, direction: 'top', offset: [0, -8], className: 'party-tooltip' })
+            .bindTooltip(escapeHtml(r.name) + '  ' + r.point, { permanent: true, direction: 'top', offset: [0, -8], className: 'party-tooltip' })
             .addTo(resultLayer);
     });
 
@@ -1441,6 +1442,23 @@ document.addEventListener('keydown', event => {
         hostNext();
     }
 });
+
+//================================================届いたものを安全に使う================================================
+// プレイヤー名など、ほかの人から届いた文字をHTMLとして読まれないようにする
+// (Leafletのツールチップは中身をHTMLとして表示するので、<script>みたいな名前を付けられると危ない)
+function escapeHtml(text) {
+    const table = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+    return String(text).replace(/[&<>"']/g, char => table[char]);
+}
+
+// ホストから届いたURLが本物のGoogleマップのものか確かめる (違ったら何もないページにする)
+// type: 'embed' はストリートビューの埋め込み、'answer' は正解を開くリンク
+function safeMapsUrl(url, type) {
+    const pattern = type === 'embed'
+        ? /^https:\/\/www\.google\.com\/maps\/embed\?pb=/
+        : /^https:\/\/www\.google\.com\/maps\//;
+    return pattern.test(String(url)) ? url : 'about:blank';
+}
 
 //================================================小物 (SingleGamePlay.jsと同じ計算)================================================
 function pointCul(distance, mapSize) {
