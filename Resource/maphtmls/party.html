@@ -47,6 +47,9 @@
                 <div class="vs-text">VS.</div>
                 <button class="party-btn outline" id="switchButton" onclick="switchTeam()">⇄ スイッチ</button>
                 <button class="party-btn outline host-only" onclick="shuffleTeams()">シャッフル</button>
+                <!-- 1v1のときだけ出る。押すと観戦 ⇄ プレイヤー -->
+                <button class="party-btn outline" id="spectateButton" onclick="toggleSpectate()">👁 観戦</button>
+                <div id="spectatorList"></div>
             </div>
             <div class="team-column red" id="teamRed"></div>
         </div>
@@ -175,6 +178,55 @@
             <div id="map"></div> <!-- Leaflet地図の表示領域 -->
         </div>
         <button class="guess-button" id="guess-button" onclick="submitGuess(false)">guess</button>
+    </div>
+
+    <!-- 観戦画面 (1v1の2人の画面を左右に並べる) -->
+    <div class="view" id="spectateView">
+        <div class="spec-top">
+            <!-- 青のプレイヤー -->
+            <div class="spec-player blue">
+                <div class="spec-avatar" id="specAvatarBlue"></div>
+                <div class="spec-info">
+                    <div class="spec-hp"><div class="spec-hp-fill" id="specHpBlueFill"></div><span class="spec-hp-text" id="specHpBlueText"></span></div>
+                    <div class="spec-name" id="specNameBlue"></div>
+                </div>
+            </div>
+            <!-- まんなか: ロゴとラウンド・モード・ダメージ倍率 -->
+            <div class="spec-center">
+                <div class="spec-logo">GEO<img src="../images/pin.png" alt="">PPOI</div>
+                <div class="spec-stats">
+                    <div><span>ROUND</span><b id="specRound"></b></div>
+                    <div><span>DUELS</span><b class="spec-mode">MOVING</b></div>
+                    <div><span>DAMAGE</span><b class="spec-damage" id="specDamage"></b></div>
+                </div>
+            </div>
+            <!-- 赤のプレイヤー (左右反対) -->
+            <div class="spec-player red">
+                <div class="spec-avatar" id="specAvatarRed"></div>
+                <div class="spec-info">
+                    <div class="spec-hp"><div class="spec-hp-fill" id="specHpRedFill"></div><span class="spec-hp-text" id="specHpRedText"></span></div>
+                    <div class="spec-name" id="specNameRed"></div>
+                </div>
+            </div>
+        </div>
+        <div id="specTimer">00:00</div>
+
+        <div class="spec-screens">
+            <div class="spec-screen blue" id="specScreenBlue">
+                <iframe id="specStreetBlue" src="" referrerpolicy="no-referrer-when-downgrade"></iframe>
+                <div class="spec-view-name" id="specViewNameBlue"></div> <!-- 埋め込みの左上の場所の名前を隠す -->
+                <div class="spec-map-box" id="specMapBoxBlue"><div class="spec-map" id="specMapBlue"></div></div>
+                <div class="spec-locked">LOCKED IN</div>
+            </div>
+            <div class="spec-screen red" id="specScreenRed">
+                <iframe id="specStreetRed" src="" referrerpolicy="no-referrer-when-downgrade"></iframe>
+                <div class="spec-view-name" id="specViewNameRed"></div>
+                <div class="spec-map-box" id="specMapBoxRed"><div class="spec-map" id="specMapRed"></div></div>
+                <div class="spec-locked">LOCKED IN</div>
+            </div>
+        </div>
+        <div class="spec-label">👁 観戦中 (ストリートビューはスタート地点・地図はプレイヤーの動きをそのまま)</div>
+        <button class="sound-button spec-sound" onclick="openSound()" title="サウンド">⚙</button>
     </div>
 
     <!-- ラウンド結果 -->

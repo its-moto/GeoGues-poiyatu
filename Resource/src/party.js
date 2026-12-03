@@ -24,6 +24,7 @@ let hostRetry = 0;
 // ロビーの状態 (ホストが持っていて、変わるたびにゲストに配る)
 let state = {
     players: [], // {id, name, team}
+    spectators: [], // 観戦してる人 {id, name} (1v1のときだけ。チームにもHPにも関係しない)
     // multiStart: 倍率がかかり始めるラウンド, multiStep: 1ラウンドごとの倍率の上がり幅
     // hurry: だれかがguessしたら残りをこの秒数に
     settings: { mode: 'duel', map: 'japan', time: 120, hp: 6000, hurry: 15, multiStart: 5, multiStep: 0.5 },
@@ -43,6 +44,8 @@ let teammateGuesses = []; // このラウンドのチームメイトのピン
 let livePins = {};        // チームメイトがguess前に置いてるピン (id → マーカー)
 let playerIcons = {};     // HPバーの下のプレイヤーアイコン (id → 要素)
 let lastPinSent = 0;      // ピンの位置を最後にホストに送った時間 (送りすぎないように)
+let lastViewSent = 0;     // 地図の位置を最後に観戦者向けに送った時間
+let viewSendTimer = null; // 送りすぎで待たせてる分を、あとでまとめて送るタイマー
 
 // ホスト交代用
 let transferring = false; // ホスト交代中 (接続が切れてもエラーにしない)
@@ -133,6 +136,7 @@ function hostParty(code, carry) {
         const myTeamNow = pendingTeams[myName] || 'blue';
         delete pendingTeams[myName];
         state.players = [{ id: 'host', name: myName, team: myTeamNow }];
+        state.spectators = [];
         state.phase = 'lobby';
         broadcastLobby();
     });
@@ -238,6 +242,12 @@ function handleGuestMessage(id, msg) {
         case 'reaction':
             relayReaction(id, msg.emoji);
             break;
+        case 'spectate':
+            setSpectate(id, msg.on);
+            break;
+        case 'view':
+            relayView(id, msg);
+            break;
     }
 }
 
@@ -245,7 +255,9 @@ function handleGuestMessage(id, msg) {
 const lastReactionAt = {};
 function relayReaction(id, emoji) {
     if (!REACTIONS.includes(emoji)) return;
-    const player = state.players.find(p => p.id === id);
+    // 観戦者は team を 'watch' にして送る (名前が白で出る)
+    const watcher = (state.spectators || []).find(s => s.id === id);
+    const player = state.players.find(p => p.id === id) || (watcher && { name: watcher.name, team: 'watch' });
     if (!player) return;
     const now = performance.now();
     if (now - (lastReactionAt[id] || 0) < 400) return;
@@ -318,6 +330,7 @@ function removePlayer(id) {
     if (!conns[id]) return;
     delete conns[id];
     state.players = state.players.filter(p => p.id !== id);
+    state.spectators = (state.spectators || []).filter(s => s.id !== id);
     broadcastLobby();
     if (game && !game.roundOver && allGuessed()) {
         endRound();
@@ -333,6 +346,12 @@ function broadcast(msg) {
 }
 
 function broadcastLobby() {
+    if (!state.spectators) state.spectators = [];
+    // 観戦は1v1だけ。チーム戦に変えたら観戦してた人はプレイヤーに戻す
+    if (state.settings.mode !== 'duel' && !game) {
+        state.spectators.forEach(s => state.players.push({ id: s.id, name: s.name, team: smallerTeam() }));
+        state.spectators = [];
+    }
     broadcast({ type: 'lobby', state: state });
 }
 
@@ -358,14 +377,26 @@ function handleHostMessage(msg) {
             break;
         case 'lobby':
             state = msg.state;
+            if (state.phase === 'lobby') stopSpecTimer();
             renderLobby();
             if (state.phase === 'lobby') showView('lobby');
             break;
         case 'round':
-            startRound(msg);
+            if (amSpectator()) {
+                spectateRound(msg);
+            } else {
+                startRound(msg);
+            }
             break;
         case 'guessed':
-            onGuessed(msg);
+            if (amSpectator()) {
+                spectateGuessed(msg);
+            } else {
+                onGuessed(msg);
+            }
+            break;
+        case 'view':
+            spectateView(msg);
             break;
         case 'pin':
             onTeammatePin(msg);
@@ -459,7 +490,16 @@ function renderLobby() {
     const host = state.players.find(p => p.id === 'host');
     $('lobbyTitle').textContent = (host ? host.name : '') + ' のパーティ';
     $('lobbyCode').textContent = partyCode;
-    $('lobbyCount').textContent = state.players.length + '人';
+    const watchers = state.spectators || [];
+    $('lobbyCount').textContent = state.players.length + '人' + (watchers.length ? ' + 観戦' + watchers.length + '人' : '');
+
+    // 👁 観戦ボタン: 1v1のときだけ出す (観戦中なら、チーム戦に変わっても戻れるように出しておく)
+    const watching = amSpectator();
+    $('spectateButton').style.display = (state.settings.mode === 'duel' || watching) ? '' : 'none';
+    $('spectateButton').textContent = watching ? '▶ プレイヤーに戻る' : '👁 観戦';
+    $('switchButton').style.display = watching ? 'none' : '';
+    // 観戦してる人の名前 (textContentで入れるので、名前にHTMLを入れられても大丈夫)
+    $('spectatorList').textContent = watchers.length ? '👁 ' + watchers.map(s => s.name).join(', ') : '';
 
     ['blue', 'red'].forEach(team => {
         const column = $(team === 'blue' ? 'teamBlue' : 'teamRed');
@@ -765,12 +805,14 @@ function ensurePlayMap() {
     playMap = L.map('map');
     addTiles(playMap);
     teammateLayer = L.layerGroup().addTo(playMap);
+    playMap.on('move', () => sendMyView(false)); // 地図を動かしたら観戦者にも
     playMap.on('click', e => {
         if (hasGuessed) return;
         myPin = e.latlng;
         if (pinMarker) playMap.removeLayer(pinMarker);
         pinMarker = L.marker(e.latlng, { icon: createCustomIcon() }).addTo(playMap);
         playPinSound(e.latlng, playMap.getZoom()); // 陸か水の上かで音が変わる (sound.js)
+        sendMyView(true); // ピンを置いたら観戦者にすぐ見せる
 
         // チーム戦なら、guess前でもピンの位置をチームメイトに見せる (連打で送りすぎないように0.2秒あける)
         if (state.settings.mode === 'team' && performance.now() - lastPinSent > 200) {
@@ -843,6 +885,10 @@ function showIntro(msg) {
 
 function beginPlay(msg) {
     if (msg !== currentRound) return;
+    if (amSpectator()) {
+        beginSpectate(msg); // 観戦者は観戦画面へ
+        return;
+    }
     introDone = true;
     showView('play');
     playSE('New Round');
@@ -850,6 +896,7 @@ function beginPlay(msg) {
     const config = MAPS[msg.mapId];
     playMap.invalidateSize();
     playMap.setView(config.view[0], config.view[1]);
+    sendMyView(true); // 観戦者の地図も最初の位置に
     if (roundLoaded && msg.time > 0 && !timerEnd) {
         startTimer(msg.time);
     }
@@ -1151,6 +1198,7 @@ function updateWaitingText() {
 
 function showRoundResult(msg) {
     stopTimer();
+    stopSpecTimer();
     stopSE(countdownSound);
     countdownSound = null;
     stopMusic();
@@ -1355,6 +1403,226 @@ function showGameOver(msg) {
     $('winnerText').textContent = teamLabel(msg.winner) + ' の勝ち!';
     $('winnerText').className = msg.winner;
     $('gameOverWaiting').textContent = isHost ? '' : 'ホストがロビーに戻るのを待ってるよ';
+}
+
+//================================================観戦 (1v1だけ)================================================
+// 観戦者はチームに入らず、2人の画面を左右に並べて見る
+//   ストリートビュー … スタート地点 (プレイヤーが歩いた先は、Googleの埋め込みの中なので見られない)
+//   地図             … プレイヤーの地図の位置・ズーム・ピンを、ホスト経由でリアルタイムに再現
+// 正解はプレイヤーと同じで、結果画面になるまで出さない (観戦者が教えられないように)
+
+let specMaps = {};      // チーム → 観戦用の地図 {map, pin}
+let specTimerEnd = null;
+let specTimerInterval = null;
+
+function amSpectator() {
+    return (state.spectators || []).some(s => s.id === myId);
+}
+
+// 👁 観戦ボタン (押すたびに観戦 ⇄ プレイヤー)
+function toggleSpectate() {
+    sendToHost({ type: 'spectate', on: !amSpectator() });
+}
+
+// ホスト: 観戦者とプレイヤーを入れ替える (ロビーで、1v1のときだけ観戦にできる)
+function setSpectate(id, on) {
+    if (game) return;
+    if (!state.spectators) state.spectators = [];
+    if (on) {
+        const player = state.players.find(p => p.id === id);
+        if (!player || state.settings.mode !== 'duel') return;
+        state.players = state.players.filter(p => p.id !== id);
+        state.spectators.push({ id: id, name: player.name });
+    } else {
+        const watcher = state.spectators.find(s => s.id === id);
+        if (!watcher) return;
+        state.spectators = state.spectators.filter(s => s.id !== id);
+        state.players.push({ id: id, name: watcher.name, team: smallerTeam() });
+    }
+    broadcastLobby();
+}
+
+// ---- プレイヤー側: 自分の地図の位置を送る ----
+// 観戦者がいる1v1のときだけ。動かしてる間は0.15秒に1回まで (最後の位置はあとで必ず送る)
+function sendMyView(force) {
+    if (state.settings.mode !== 'duel' || !(state.spectators || []).length) return;
+    if (!currentRound || hasGuessed || !playMap) return;
+    const wait = 150 - (performance.now() - lastViewSent);
+    if (!force && wait > 0) {
+        if (!viewSendTimer) viewSendTimer = setTimeout(() => {
+            viewSendTimer = null;
+            sendMyView(true);
+        }, wait);
+        return;
+    }
+    lastViewSent = performance.now();
+    const center = playMap.getCenter();
+    sendToHost({
+        type: 'view',
+        center: { lat: center.lat, lng: normalizeLongitude(center.lng) },
+        zoom: playMap.getZoom(),
+        pin: myPin ? { lat: myPin.lat, lng: normalizeLongitude(myPin.lng) } : null
+    });
+}
+
+// ---- ホスト側: プレイヤーの地図の位置を観戦者にだけ配る ----
+function relayView(id, msg) {
+    if (!game || game.roundOver || id in game.guesses) return;
+    const player = state.players.find(p => p.id === id);
+    if (!player) return;
+    // 届いた数字がちゃんとした値か確かめる (変な値で観戦者の画面が壊れないように)
+    const isPoint = point => point && Number.isFinite(point.lat) && Number.isFinite(point.lng);
+    if (!isPoint(msg.center) || !Number.isFinite(msg.zoom)) return;
+    sendToSpectators({
+        type: 'view',
+        team: player.team,
+        center: { lat: msg.center.lat, lng: msg.center.lng },
+        zoom: Math.max(0, Math.min(20, msg.zoom)),
+        pin: isPoint(msg.pin) ? { lat: msg.pin.lat, lng: msg.pin.lng } : null
+    });
+}
+
+function sendToSpectators(msg) {
+    (state.spectators || []).forEach(s => {
+        if (s.id === 'host') {
+            handleHostMessage(msg);
+        } else if (conns[s.id] && conns[s.id].open) {
+            conns[s.id].send(msg);
+        }
+    });
+}
+
+// ---- 観戦者側 ----
+// 観戦用の地図 (プレイヤーの地図と同じ 600x400 で作って、枠に合わせて縮小する)
+function ensureSpecMap(team) {
+    if (specMaps[team]) return specMaps[team];
+    const map = L.map('specMap' + SIDES[team], {
+        zoomControl: false, attributionControl: false,
+        // 観戦者は動かせない (プレイヤーの地図についていくだけ)
+        dragging: false, scrollWheelZoom: false, doubleClickZoom: false,
+        boxZoom: false, keyboard: false, touchZoom: false
+    });
+    addTiles(map);
+    specMaps[team] = { map: map, pin: null };
+    return specMaps[team];
+}
+
+// 地図の枠の大きさに合わせて、600x400の地図を縮小する
+function fitSpecMaps() {
+    ['blue', 'red'].forEach(team => {
+        const box = $('specMapBox' + SIDES[team]);
+        const inner = $('specMap' + SIDES[team]);
+        inner.style.transform = 'scale(' + (box.clientWidth / 600) + ')';
+    });
+}
+window.addEventListener('resize', () => {
+    if (document.body.dataset.view === 'spectate') fitSpecMaps();
+});
+
+// ラウンドが始まった (カウントダウンはプレイヤーと同じものを出す)
+function spectateRound(msg) {
+    currentRound = msg;
+    guessedIds = [];
+    stopSpecTimer();
+    msg.location.embedUrl = safeMapsUrl(msg.location.embedUrl, 'embed'); // 変なURLが届いても開かない
+
+    ['blue', 'red'].forEach(team => {
+        const side = SIDES[team];
+        const player = state.players.find(p => p.team === team);
+        const name = player ? player.name : TEAM_NAMES[team];
+        $('specName' + side).textContent = name;
+        $('specAvatar' + side).textContent = name.charAt(0).toUpperCase();
+        $('specViewName' + side).textContent = name; // 埋め込みの左上 (場所の名前) を隠す札
+        $('specScreen' + side).classList.remove('locked');
+        // カウントダウンの裏で両方のストリートビューを読み込んでおく
+        $('specStreet' + side).src = msg.location.embedUrl;
+        $('specHp' + side + 'Fill').style.width = Math.max(0, msg.hp[team] / state.settings.hp * 100) + '%';
+        $('specHp' + side + 'Text').textContent = msg.hp[team];
+
+        const spec = ensureSpecMap(team);
+        if (spec.pin) {
+            spec.map.removeLayer(spec.pin);
+            spec.pin = null;
+        }
+    });
+    $('specRound').textContent = msg.round;
+    $('specDamage').textContent = 'x' + msg.multiplier.toFixed(1);
+    $('specTimer').textContent = msg.time > 0 ? formatTime(msg.time) : '--:--';
+    $('specTimer').classList.remove('low');
+
+    showIntro(msg);
+}
+
+// カウントダウンが終わったら観戦画面に
+function beginSpectate(msg) {
+    showView('spectate');
+    playSE('New Round');
+    playRoundMusic();
+    fitSpecMaps();
+    const config = MAPS[msg.mapId];
+    ['blue', 'red'].forEach(team => {
+        const spec = ensureSpecMap(team);
+        spec.map.invalidateSize();
+        spec.map.setView(config.view[0], config.view[1], { animate: false });
+    });
+    if (msg.time > 0) startSpecTimer(msg.time);
+}
+
+// プレイヤーの地図が動いた
+function spectateView(msg) {
+    if (!amSpectator() || !specMaps[msg.team]) return;
+    const spec = specMaps[msg.team];
+    spec.map.setView([msg.center.lat, msg.center.lng], msg.zoom, { animate: false });
+    setSpecPin(spec, msg.pin);
+}
+
+function setSpecPin(spec, latlng) {
+    if (!latlng) {
+        if (spec.pin) spec.map.removeLayer(spec.pin);
+        spec.pin = null;
+    } else if (spec.pin) {
+        spec.pin.setLatLng([latlng.lat, latlng.lng]);
+    } else {
+        spec.pin = L.marker([latlng.lat, latlng.lng], { icon: createCustomIcon() }).addTo(spec.map);
+    }
+}
+
+// プレイヤーがguessした → その人の画面に LOCKED IN
+function spectateGuessed(msg) {
+    if (!guessedIds.includes(msg.id)) guessedIds.push(msg.id);
+    const side = SIDES[msg.team];
+    if (!side) return;
+    $('specScreen' + side).classList.add('locked');
+    if (specMaps[msg.team] && msg.latlng) setSpecPin(specMaps[msg.team], msg.latlng);
+    playSE('Opponent Guessed');
+    if (msg.hurry) hurrySpecTimer(msg.hurry);
+}
+
+// 観戦の残り時間 (表示だけ。時間切れの処理はプレイヤーとホストがやる)
+function startSpecTimer(seconds) {
+    specTimerEnd = performance.now() + seconds * 1000;
+    clearInterval(specTimerInterval);
+    specTimerInterval = setInterval(updateSpecTimer, 200);
+    updateSpecTimer();
+}
+
+// 残りがもっと長いときだけ縮める (時間なしのときは、ここで初めて動き出す)
+function hurrySpecTimer(seconds) {
+    if (specTimerEnd && specTimerEnd <= performance.now() + seconds * 1000) return;
+    startSpecTimer(seconds);
+}
+
+function updateSpecTimer() {
+    const left = Math.max(0, (specTimerEnd - performance.now()) / 1000);
+    $('specTimer').textContent = formatTime(Math.ceil(left));
+    $('specTimer').classList.toggle('low', left <= 10); // 残り10秒で赤く
+    if (left <= 0) stopSpecTimer();
+}
+
+function stopSpecTimer() {
+    clearInterval(specTimerInterval);
+    specTimerInterval = null;
+    specTimerEnd = null;
 }
 
 //================================================リアクションホイール================================================

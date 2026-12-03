@@ -1409,3 +1409,364 @@ body[data-view="gameOver"] #reactionArea {
         font-size: 42px;
     }
 }
+
+/*======================================================================================*/
+/*観戦画面 (1v1の2人の画面を左右に並べる、大会の配信みたいな見た目)*/
+
+/* ロビーの観戦してる人の名前 */
+#spectatorList {
+    font-size: 13px;
+    color: #c9c9e0;
+    text-align: center;
+    max-width: 160px;
+    word-break: break-all;
+}
+
+/* 観戦者のリアクションの名前は白 */
+.reaction-bubble.watch .reaction-name {
+    color: white;
+}
+body[data-view="spectate"] #reactionArea {
+    display: block;
+}
+
+#spectateView {
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 10px;
+    padding: 0 2% 16px;
+    box-sizing: border-box;
+    height: 100vh;
+    background: radial-gradient(ellipse at 30% 0%, #3b5f8a 0%, #24324f 45%, #1A1A2E 100%);
+}
+
+/* ---- 上: プレイヤー・ロゴ・プレイヤー ---- */
+.spec-top {
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    gap: 3%;
+    width: 100%;
+}
+
+.spec-player {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-top: 28px;
+}
+.spec-player.red {
+    flex-direction: row-reverse; /* 赤は左右反対 */
+}
+
+/* プレイヤーの大きい枠 (名前の1文字目) */
+.spec-avatar {
+    width: 140px;
+    height: 100px;
+    border-radius: 12px;
+    border: 3px solid;
+    background-color: #0b0b14;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 48px;
+    font-weight: bold;
+    font-style: normal;
+}
+.spec-player.blue .spec-avatar {
+    border-color: #00A2FE;
+    box-shadow: 0 0 14px rgba(0, 162, 254, 0.5);
+}
+.spec-player.red .spec-avatar {
+    border-color: #E94560;
+    box-shadow: 0 0 14px rgba(233, 69, 96, 0.5);
+}
+
+.spec-info {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+.spec-player.red .spec-info {
+    align-items: flex-end;
+}
+
+/* 斜めに切った緑のHPバー */
+.spec-hp {
+    position: relative;
+    width: 160px;
+    height: 30px;
+    background-color: rgba(0, 0, 0, 0.45);
+    clip-path: polygon(6% 0, 100% 0, 94% 100%, 0 100%);
+    overflow: hidden;
+}
+.spec-hp-fill {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 100%;
+    background: linear-gradient(90deg, #6fd13a, #a8f04f);
+    transition: width 0.6s ease;
+}
+.spec-player.red .spec-hp-fill {
+    left: auto;
+    right: 0; /* 赤は右から減る */
+}
+.spec-hp-text {
+    position: relative;
+    display: block;
+    text-align: center;
+    line-height: 30px;
+    font-size: 20px;
+    font-weight: bold;
+    color: white;
+    text-shadow: 0 2px 0 rgba(0, 0, 0, 0.4);
+}
+
+/* 名前の札 (チームの色) */
+.spec-name {
+    padding: 2px 10px;
+    border-radius: 4px;
+    font-size: 17px;
+    font-weight: bold;
+}
+.spec-player.blue .spec-name {
+    background-color: #00A2FE;
+}
+.spec-player.red .spec-name {
+    background-color: #E94560;
+}
+
+/* まんなかのロゴ */
+.spec-center {
+    padding: 10px 34px 12px;
+    background-color: #12121f;
+    clip-path: polygon(0 0, 100% 0, 88% 100%, 12% 100%);
+    text-align: center;
+    min-width: 240px;
+}
+.spec-logo {
+    font-size: 26px;
+    font-weight: bold;
+    font-style: italic;
+    color: white;
+    -webkit-text-stroke: 1px #E94560;
+    letter-spacing: 1px;
+}
+.spec-logo img {
+    height: 24px;
+    vertical-align: -3px;
+    margin: 0 1px;
+}
+.spec-stats {
+    display: flex;
+    justify-content: center;
+    gap: 22px;
+    margin-top: 2px;
+}
+.spec-stats div {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+}
+.spec-stats span {
+    font-size: 10px;
+    color: #9a9ab5;
+    letter-spacing: 1px;
+}
+.spec-stats b {
+    font-size: 16px;
+    font-style: italic;
+}
+.spec-mode {
+    color: #FFCF3D;
+}
+.spec-damage {
+    color: #E94560;
+}
+
+/* 残り時間 */
+#specTimer {
+    padding: 6px 26px;
+    border-radius: 30px;
+    border: 3px solid #7950E5;
+    background-color: #0b0b14;
+    font-size: 26px;
+    font-weight: bold;
+    font-style: normal;
+}
+#specTimer.low {
+    border-color: #E94560;
+    color: #ff8a9c;
+}
+
+/* ---- 2人の画面 ---- */
+.spec-screens {
+    display: flex;
+    gap: 2%;
+    width: 100%;
+    flex: 1;
+    min-height: 0;
+    align-items: center;
+}
+
+.spec-screen {
+    position: relative;
+    flex: 1;
+    aspect-ratio: 16 / 9;
+    max-height: 100%;
+    border-radius: 12px;
+    border: 3px solid;
+    overflow: hidden;
+    background-color: #000;
+    transition: box-shadow 0.3s ease;
+}
+/* まだguessしてない人の枠はぼわっと光る */
+.spec-screen.blue {
+    border-color: #00A2FE;
+    box-shadow: 0 0 22px rgba(0, 162, 254, 0.7);
+}
+.spec-screen.red {
+    border-color: #E94560;
+    box-shadow: 0 0 22px rgba(233, 69, 96, 0.7);
+}
+.spec-screen.locked {
+    box-shadow: none;
+}
+
+.spec-screen iframe {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    border: none;
+}
+
+/* 埋め込みの左上に出る場所の名前を隠す札 */
+.spec-view-name {
+    position: absolute;
+    top: 0;
+    left: 0;
+    min-width: 230px;
+    height: 62px;
+    padding: 0 14px;
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    font-size: 15px;
+    font-weight: bold;
+    background-color: rgba(18, 18, 31, 0.95);
+    border-bottom-right-radius: 12px;
+    z-index: 2;
+}
+
+/* 右下のプレイヤーの地図 (中身は600x400で、JSで枠に合わせて縮小) */
+.spec-map-box {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    width: 45%;
+    aspect-ratio: 3 / 2;
+    overflow: hidden;
+    border-top-left-radius: 8px;
+    z-index: 2;
+    pointer-events: none; /* 観戦者はさわれない */
+}
+.spec-map {
+    width: 600px;
+    height: 400px;
+    transform-origin: 0 0;
+}
+
+/* LOCKED IN (guessしたらチームの色を半透明にかぶせる) */
+.spec-locked {
+    position: absolute;
+    inset: 0;
+    z-index: 3;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 44px;
+    font-weight: 900;
+    font-style: italic;
+    color: white;
+    text-shadow: 0 3px 0 rgba(0, 0, 0, 0.45);
+    opacity: 0;
+    transform: scale(1.15);
+    transition: opacity 0.25s ease, transform 0.25s ease;
+    pointer-events: none;
+}
+.spec-screen.blue .spec-locked {
+    background-color: rgba(0, 162, 254, 0.5);
+}
+.spec-screen.red .spec-locked {
+    background-color: rgba(233, 69, 96, 0.55);
+}
+.spec-screen.locked .spec-locked {
+    opacity: 1;
+    transform: scale(1);
+}
+
+.spec-label {
+    font-size: 13px;
+    color: #9a9ab5;
+    padding: 0 60px; /* 左下の⚙とかぶらないように */
+    text-align: center;
+}
+
+.spec-sound {
+    position: absolute;
+    left: 20px;
+    bottom: 20px;
+}
+
+/* スマホ・小さい画面: 上を小さく、2人の画面は縦に並べる */
+@media (max-width: 900px) {
+    .spec-avatar {
+        width: 70px;
+        height: 54px;
+        font-size: 26px;
+    }
+    .spec-hp {
+        width: 110px;
+    }
+    .spec-center {
+        min-width: 0;
+        padding: 6px 18px 8px;
+    }
+    .spec-logo {
+        font-size: 18px;
+    }
+    .spec-player {
+        margin-top: 10px;
+    }
+}
+@media (max-width: 700px) and (orientation: portrait) {
+    .spec-top {
+        flex-wrap: wrap;
+    }
+    .spec-center {
+        order: -1;
+        width: 100%;
+        clip-path: none;
+        border-radius: 0 0 12px 12px;
+    }
+    .spec-screens {
+        flex-direction: column;
+        gap: 10px;
+    }
+    .spec-screen {
+        width: 100%;
+        flex: none;
+    }
+    /* スマホだと埋め込みの場所の名前の箱が縦に長くなるので、札も大きく */
+    .spec-view-name {
+        min-width: 210px;
+        height: 80px;
+    }
+    .spec-locked {
+        font-size: 30px;
+    }
+}
