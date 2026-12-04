@@ -50,6 +50,7 @@ let viewSendTimer = null; // 送りすぎで待たせてる分を、あとでま
 // ホスト交代用
 let transferring = false; // ホスト交代中 (接続が切れてもエラーにしない)
 let joinRetry = 0;        // 交代中に新しいホストにつなぎ直した回数
+let joinTimer = null;     // 参加するときの「つながらない」タイマー
 let pendingTeams = {};    // 新しいホストが引き継いだ「名前 → チーム」 (つなぎ直してきた人を元のチームに戻す用)
 let teammateLayer;
 let roundLoaded = false;
@@ -113,8 +114,19 @@ function joinFromInput() {
     joinParty(code);
 }
 
+// WebRTC (ブラウザどうしで直接つなぐ仕組み) が使えるか
+// Firefox で about:config の media.peerconnection.enabled を false にしてたり、
+// プライバシー強化の設定・拡張機能でオフにしてると、RTCPeerConnection が無くて対戦できない
+function webrtcAvailable() {
+    if (typeof RTCPeerConnection !== 'undefined') return true;
+    showEntryError('このブラウザだとWebRTCがオフになってて対戦できないよ。' +
+        'Firefoxなら about:config で media.peerconnection.enabled を true にするか、プライバシー系の拡張機能を確認してね');
+    return false;
+}
+
 // carry: ホストを引き継いだときの設定とチーム ({settings, teams})。普通に部屋を作るときはなし
 function hostParty(code, carry) {
+    if (!webrtcAvailable()) return;
     isHost = true;
     partyCode = code;
     myId = 'host';
@@ -162,13 +174,26 @@ function joinParty(code) {
     partyCode = code;
     $('entryError').textContent = '接続中...';
     showView('entry');
+    if (!webrtcAvailable()) return;
     if (peer) peer.destroy();
     peer = new Peer();
 
     peer.on('open', id => {
         myId = id;
         hostConn = peer.connect(PEER_PREFIX + code, { reliable: true });
-        hostConn.on('open', () => hostConn.send({ type: 'hello', name: myName }));
+        // 部屋はあるのに、いつまでもつながらないとき (回線やブラウザの相性で直接つなげないとき) は教える
+        // エラーも出ずに「接続中...」のまま止まっちゃうので、15秒で見切る
+        clearTimeout(joinTimer);
+        joinTimer = setTimeout(() => {
+            if (hostConn && !hostConn.open && !transferring) {
+                showEntryError('ホストにつながらないよ… 回線やブラウザの相性かも。' +
+                    'ホストと同じWi-Fiならモバイル回線で、だめならChromeなど別のブラウザで試してみてね');
+            }
+        }, 15000);
+        hostConn.on('open', () => {
+            clearTimeout(joinTimer);
+            hostConn.send({ type: 'hello', name: myName });
+        });
         hostConn.on('data', handleHostMessage);
         hostConn.on('close', () => {
             if (!transferring) showEntryError('ホストとの接続が切れたよ'); // ホスト交代中に切れるのは普通
